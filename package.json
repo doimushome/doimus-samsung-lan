@@ -1,0 +1,20 @@
+{
+  "name": "doimus-samsung-lan",
+  "version": "0.1.0",
+  "description": "Samsung SmartThings appliances — local LAN control over CoAP/DTLS without the cloud.",
+  "license": "MIT",
+  "main": "index.js",
+  "doimus": {
+    "type": "native",
+    "test_action": "testConfig"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/doimushome/doimus-samsung-lan.git"
+  },
+  "bugs": "https://github.com/doimushome/doimus-samsung-lan/issues",
+  "homepage": "https://github.com/doimushome/doimus-samsung-lan#readme"
+}

@@ -1,0 +1,25 @@
+# gitleaks configuration — see https://github.com/gitleaks/gitleaks
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Dependencies are not first-party source"
+paths = [
+  '''node_modules''',
+]
+
+[[rules]]
+id = "generic-api-key"
+  [rules.allowlist]
+  description = "Test fixtures carry synthetic keys and reference-implementation vectors, not real credentials"
+  paths = ['''^test/''']
+
+# AC14K_M is Samsung's public intermediate-CA identity baked into every
+# compatible appliance's ACL — a protocol constant, not a credential.
+# The signer is not checked on supported firmware, so there is no secret
+# here to leak; the string names the profile in comments and docs.
+[[rules]]
+id = "generic-api-key"
+  [rules.allowlist]
+  description = "AC14K_M is a public Samsung protocol identifier, not a credential"
+  regexes = ['''AC14K_M''']

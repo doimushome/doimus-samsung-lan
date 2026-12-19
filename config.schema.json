@@ -1,0 +1,43 @@
+{
+  "schema": {
+    "type": "object",
+    "properties": {
+      "ip": {
+        "type": "string",
+        "title": "Appliance",
+        "placeholder": "Tap Scan, then pick your appliance",
+        "description": "Leave empty and tap Scan — your washer, dryer or oven shows up on its own. Set an address by hand only if the scan misses it.",
+        "discover": {
+          "action": "discover",
+          "params": {},
+          "valueKey": "ip",
+          "labelKey": "name",
+          "hint": "Tap Scan to find Samsung appliances on your network"
+        }
+      },
+      "name": {
+        "type": "string",
+        "title": "Appliance name",
+        "default": "Samsung Appliance"
+      },
+      "poll_hot_seconds": {
+        "type": "integer",
+        "title": "Hot poll interval (seconds)",
+        "default": 1,
+        "minimum": 1,
+        "maximum": 30,
+        "advanced": true,
+        "description": "How often to read state while the cycle is active (dryer/oven running, washing)."
+      },
+      "poll_warm_seconds": {
+        "type": "integer",
+        "title": "Warm poll interval (seconds)",
+        "default": 15,
+        "minimum": 5,
+        "maximum": 120,
+        "advanced": true,
+        "description": "How often to read remaining sensors when idle (energy, alarm codes, door status)."
+      }
+    }
+  }
+}
