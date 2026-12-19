@@ -21,7 +21,7 @@ jobs:
           node-version: 22
       - name: Validate manifest and config schema
         run: |
-          node -e "const p=require('./package.json'); if (!p.name || !p.version) { console.error('package.json missing name or version'); process.exit(1); }"
+          node -e 'const p=require("./package.json"); if (!p.name || !p.version) { console.error("package.json missing name or version"); process.exit(1); } if (!/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$/.test(p.version)) { console.error("package.json version must be semver, got: " + p.version); process.exit(1); }'
           node -e "JSON.parse(require('fs').readFileSync('config.schema.json', 'utf8'))"
       - name: Syntax check entrypoint
         run: |
