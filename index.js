@@ -71,54 +71,52 @@ function encodeCourse(name) {
 }
 
 // Washer/Dryer entities (TP2x board reference)
-const WASHER_DRYER_ENTITIES = {
-  // Write handlers: topic_suffix → (payload, links) → path_segs + body_dict
-  commands: {
-    cmd_operational: {
-      handler: (p) => {
-        if (["Run", "Pause", "Ready"].includes(p))
-          return [["operational", "state", "vs", "0"], { "x.com.samsung.da.state": p }];
+// Write handlers: topic_suffix → (payload, links) → path_segs + body_dict
+const COMMAND_HANDLERS = {
+  cmd_operational: {
+    handler: (p) => {
+      if (["Run", "Pause", "Ready"].includes(p))
+        return [["operational", "state", "vs", "0"], { "x.com.samsung.da.state": p }];
+      return null;
+    },
+  },
+  cmd_course: {
+    handler: (p) => {
+      const code = encodeCourse(p);
+      if (!code) return null;
+      return [["st", "dryercourse", "vs", "0"], { "x.com.samsung.da.st.dryerMode": code }];
+    },
+  },
+  cmd_dry_level: {
+    handler: (p, links) => {
+      const rep = (links && typeof links.get === "function" ? links.get("/washer/vs/0") : links?.["/washer/vs/0"]) || {};
+      const supported = rep["x.com.samsung.da.supportedDryLevel"] || ["None", "1", "2", "3"];
+      if (!supported.includes(p)) return null;
+      return [["washer", "vs", "0"], { "x.com.samsung.da.dryLevel": p }];
+    },
+  },
+  cmd_delay_end: {
+    handler: (p) => {
+      try {
+        const hours = parseFloat(p);
+        if (hours < 0 || hours > 24) return null;
+        const mins = Math.round(hours * 60);
+        const h = Math.floor(mins / 60);
+        const m = mins % 60;
+        return [
+          ["operational", "state", "vs", "0"],
+          { "x.com.samsung.da.delayEndTime": `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:00` },
+        ];
+      } catch {
         return null;
-      },
+      }
     },
-    cmd_course: {
-      handler: (p) => {
-        const code = encodeCourse(p);
-        if (!code) return null;
-        return [["st", "dryercourse", "vs", "0"], { "x.com.samsung.da.st.dryerMode": code }];
-      },
-    },
-    cmd_dry_level: {
-      handler: (p, links) => {
-        const rep = (links && typeof links.get === "function" ? links.get("/washer/vs/0") : links?.["/washer/vs/0"]) || {};
-        const supported = rep["x.com.samsung.da.supportedDryLevel"] || ["None", "1", "2", "3"];
-        if (!supported.includes(p)) return null;
-        return [["washer", "vs", "0"], { "x.com.samsung.da.dryLevel": p }];
-      },
-    },
-    cmd_delay_end: {
-      handler: (p) => {
-        try {
-          const hours = parseFloat(p);
-          if (hours < 0 || hours > 24) return null;
-          const mins = Math.round(hours * 60);
-          const h = Math.floor(mins / 60);
-          const m = mins % 60;
-          return [
-            ["operational", "state", "vs", "0"],
-            { "x.com.samsung.da.delayEndTime": `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:00` },
-          ];
-        } catch {
-          return null;
-        }
-      },
-    },
-    cmd_wrinkle_prevent: {
-      handler: (p) => {
-        if (["On", "Off"].includes(p))
-          return [["washer", "vs", "0"], { "x.com.samsung.da.wrinklePrevent": p }];
-        return null;
-      },
+  },
+  cmd_wrinkle_prevent: {
+    handler: (p) => {
+      if (["On", "Off"].includes(p))
+        return [["washer", "vs", "0"], { "x.com.samsung.da.wrinklePrevent": p }];
+      return null;
     },
   },
 };
@@ -533,12 +531,12 @@ function start(config, api) {
       return;
     }
 
-    // Route through command handlers defined in WASHER_DRYER_ENTITIES.commands
-    const handlerKey = Object.keys(WASHER_DRYER_ENTITIES.commands).find((hk) =>
+    // Route through the write handlers in COMMAND_HANDLERS
+    const handlerKey = Object.keys(COMMAND_HANDLERS).find((hk) =>
       hk.endsWith(key)
     );
     if (handlerKey) {
-      const cmdDef = WASHER_DRYER_ENTITIES.commands[handlerKey];
+      const cmdDef = COMMAND_HANDLERS[handlerKey];
       try {
         // Live board list from the last poll — validates course/dry-level
         // against what the appliance actually reports. Empty before first poll.

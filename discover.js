@@ -17,30 +17,24 @@
 // for the schema pick-list (`discover` action).
 //
 // Wire note: CoAP GET over plain UDP is message-id + token + CBOR/CBOR.
-// This module stays dependency-free (node:dgram only) — DTLS + CBOR
-// parsing for the authenticated session lives in index.js's transport.
+// Only node:dgram is needed here — the CoAP framing comes from ocf-transport's
+// codec, and DTLS + CBOR parsing for the authenticated session lives in index.js.
 
 const dgram = require("node:dgram");
 const os = require("node:os");
+
+const { encodeCoap, uriPathOpts } = require("./ocf-transport");
 
 const OCF_PORT = 5683;
 const OCF_MULTICAST = "224.0.1.187"; // All-CoAP-Nodes site-local
 const DISCOVER_TIMEOUT_MS = 4000;
 const SWEEP_BUDGET_MS = 14000; // plugin actions must answer within 20s
 
-// Minimal CoAP GET for /oic/res: header 4B + token + options.
-// Version 1, Type 0 (CON), TKL 2, Code 0.01 (GET), Message ID random.
+// Minimal CoAP GET for /oic/res: CON, TKL 2, Code 0.01 (GET), random message
+// id — the bytes come from ocf-transport's codec so there is one CoAP encoder.
 function buildResQuery() {
-  const token = Buffer.from([0xab, 0xcd]);
-  const msgId = Math.floor(Math.random() * 0xffff);
-  const header = Buffer.alloc(4);
-  header.writeUInt8(0x42, 0); // ver=1, type=CON, tkl=2
-  header.writeUInt8(0x01, 1); // code GET
-  header.writeUInt16BE(msgId, 2);
-  // Uri-Path option: delta 11 (Uri-Path), length 3, value "oic"
-  // Uri-Path option: delta 0, length 3, value "res"
-  const opts = Buffer.from([0xb3, 0x6f, 0x69, 0x63, 0x03, 0x72, 0x65, 0x73]);
-  return { query: Buffer.concat([header, token, opts]), msgId };
+  return encodeCoap(0, 0x01, Math.floor(Math.random() * 0xffff),
+    Buffer.from([0xab, 0xcd]), uriPathOpts("/oic/res"), null);
 }
 
 // Parse a CoAP response enough to answer: is this an /oic/res answer
@@ -69,7 +63,6 @@ function extractCandidate(linksRaw, fallback) {
     ip: fallback.ip,
     port: portMatch ? Number(portMatch[1]) : secMatch ? Number(secMatch[1]) : fallback.srcPort,
     deviceType: rtMatch ? rtMatch[1] : null,
-    name: null, // resolved later via /oic/d over DTLS, not in the public dir
   };
 }
 
@@ -77,7 +70,7 @@ function extractCandidate(linksRaw, fallback) {
 function multicastDiscover(log, timeoutMs = DISCOVER_TIMEOUT_MS) {
   const socket = dgram.createSocket({ type: "udp4", reuseAddr: true });
   const found = new Map();
-  const { query } = buildResQuery();
+  const query = buildResQuery();
 
   const finish = () => {
     socket.removeAllListeners("message");
@@ -143,7 +136,7 @@ async function sweepDiscover(log, timeoutMs = SWEEP_BUDGET_MS) {
   }
   const socket = dgram.createSocket({ type: "udp4", reuseAddr: true });
   const found = new Map();
-  const { query } = buildResQuery();
+  const query = buildResQuery();
   let stopped = false;
 
   const finish = () => {
@@ -206,4 +199,4 @@ async function discoverDevices(log, timeoutMs = DISCOVER_TIMEOUT_MS) {
   return sweepDiscover(log, legMs);
 }
 
-module.exports = { discoverDevices, multicastDiscover, sweepDiscover, localSubnets, buildResQuery, parseResResponse, extractCandidate, OCF_PORT };
+module.exports = { discoverDevices, localSubnets, parseResResponse, extractCandidate };

@@ -25,7 +25,6 @@ const path = require("node:path");
 const dgram = require("node:dgram");
 
 const CLIENT_UUID = "6a39e2b3-c5a9-4d7f-b8e1-f2c7d8a9e0b1";
-const OCF_PORT = 5683;
 const COAP_TIMEOUT_MS = 5000;
 const MAX_BLOCKS = 32;
 const MAX_PAYLOAD = 64 * 1024;
@@ -170,16 +169,15 @@ function coapGetPlain(ip, port, uriPath, { timeoutMs = COAP_TIMEOUT_MS, extraOpt
   });
 }
 
-// GET with Block2 reassembly (multi-block /oic/res, /device/0).
-async function coapGetPlainBlockwise(ip, port, uriPath, opts = {}) {
+// GET with Block2 reassembly (multi-block /oic/res, /device/0). `send` issues one
+// request for a block number; `check` rejects a bad reply where the caller's
+// transport does not already do so (the DTLS path rejects inside _dispatch).
+async function collectBlocks(send, check) {
   const chunks = [];
   let blockNum = 0;
   for (let i = 0; i < MAX_BLOCKS; i++) {
-    const res = await coapGetPlain(ip, port, uriPath, {
-      ...opts,
-      extraOpts: [...(opts.extraOpts || []), block2Opt(blockNum)],
-    });
-    if (!res || (res.code >> 5) !== 2) throw new Error(`CoAP GET ${uriPath} → code ${res ? res.code.toString(16) : "noresp"}`);
+    const res = await send(blockNum);
+    if (check) check(res);
     if (res.payload) chunks.push(res.payload);
     const b2 = res.options.find((o) => o.delta === 23);
     if (!b2) break; // single block — no Block2 option echoed
@@ -192,20 +190,31 @@ async function coapGetPlainBlockwise(ip, port, uriPath, opts = {}) {
   return body;
 }
 
+function coapGetPlainBlockwise(ip, port, uriPath, opts = {}) {
+  return collectBlocks(
+    (blockNum) => coapGetPlain(ip, port, uriPath, {
+      ...opts,
+      extraOpts: [...(opts.extraOpts || []), block2Opt(blockNum)],
+    }),
+    (res) => {
+      if (!res || (res.code >> 5) !== 2) throw new Error(`CoAP GET ${uriPath} → code ${res ? res.code.toString(16) : "noresp"}`);
+    },
+  );
+}
+
 // ── DTLS session via openssl s_client ────────────────────────────────────────
 // One subprocess per appliance. stdin → DTLS app data, stdout → replies.
 // -quiet strips session chatter; -ign_eof keeps the pipe open across polls.
 
 class DtlsSession {
-  constructor(ip, port, certPem, keyPem, { log = null } = {}) {
+  constructor(ip, port, certPem, keyPem) {
     this.ip = ip;
     this.port = port;
     this.certPem = certPem;
     this.keyPem = keyPem;
-    this.log = log;
     this.proc = null;
     this.buf = Buffer.alloc(0);
-    this.waiters = []; // [{ token, msgId, resolve, reject, timer }]
+    this.waiters = []; // [{ token, resolve, reject, timer, uri }]
     this.closed = false;
   }
 
@@ -217,12 +226,8 @@ class DtlsSession {
       "-cert", this.certPem, "-key", this.keyPem,
       "-quiet", "-ign_eof", "-verify", "0",
     ];
-    this.proc = spawn("openssl", args, { stdio: ["pipe", "pipe", "pipe"] });
+    this.proc = spawn("openssl", args, { stdio: ["pipe", "pipe", "ignore"] });
     this.proc.stdout.on("data", (chunk) => this._onData(chunk));
-    this.proc.stderr.on("data", (chunk) => {
-      const s = chunk.toString("utf8");
-      if (/verify error|alert|handshake failure/i.test(s)) this.log?.("warn", `DTLS: ${s.trim().slice(0, 200)}`);
-    });
     this.proc.on("error", (e) => this._failAll(new Error(`openssl spawn failed: ${e.message}`)));
     this.proc.on("exit", (code) => {
       if (!this.closed) this._failAll(new Error(`openssl s_client exited (code ${code})`));
@@ -285,7 +290,7 @@ class DtlsSession {
         reject(new Error(`CoAP ${method} ${uriPath} timed out`));
       }, timeoutMs);
       timer.unref();
-      this.waiters.push({ token, msgId, resolve, reject, timer, uri: uriPath });
+      this.waiters.push({ token, resolve, reject, timer, uri: uriPath });
       this.proc.stdin.write(datagram, (e) => { if (e) { clearTimeout(timer); reject(e); } });
     });
   }
@@ -293,21 +298,9 @@ class DtlsSession {
   get(uriPath, opts) { return this.request("GET", uriPath, opts); }
   post(uriPath, body, opts = {}) { return this.request("POST", uriPath, { ...opts, payload: body }); }
 
-  async getBlockwise(uriPath, opts = {}) {
-    const chunks = [];
-    let blockNum = 0;
-    for (let i = 0; i < MAX_BLOCKS; i++) {
-      const res = await this.request("GET", uriPath, { ...opts, extraOpts: [...(opts.extraOpts || []), block2Opt(blockNum)] });
-      if (res.payload) chunks.push(res.payload);
-      const b2 = res.options.find((o) => o.delta === 23);
-      if (!b2) break;
-      const { num, more } = parseBlock2(b2.value);
-      if (!more) break;
-      blockNum = num + 1;
-    }
-    const body = Buffer.concat(chunks);
-    if (body.length > MAX_PAYLOAD) throw new Error(`Blockwise body too large (${body.length}B)`);
-    return body;
+  getBlockwise(uriPath, opts = {}) {
+    return collectBlocks((blockNum) =>
+      this.request("GET", uriPath, { ...opts, extraOpts: [...(opts.extraOpts || []), block2Opt(blockNum)] }));
   }
 
   close() {
@@ -405,14 +398,9 @@ function decodeBody(body) {
   catch { return buf.toString("utf8"); }
 }
 
-function encodeBody(obj) {
-  return cborEncodeVal(obj);
-}
-
 module.exports = {
-  CLIENT_UUID, OCF_PORT,
-  ensureCert, certDir,
+  ensureCert,
   encodeCoap, decodeCoap, uriPathOpts, block2Opt, parseBlock2,
   coapGetPlain, coapGetPlainBlockwise,
-  DtlsSession, decodeBody, encodeBody,
+  DtlsSession, decodeBody, encodeBody: cborEncodeVal,
 };
